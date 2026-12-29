@@ -15,13 +15,13 @@ import json
 import mcp_client
 from tools import get_restaurant_details
 
-# The restaurants get_restaurant_details knows about, offered when search isn't connected.
-RESTAURANTS = [
-    "Spice Palace", "Curry House", "Taj Flavors",
-    "Pizza Bella", "Pasta Dreams", "Roma Kitchen",
-    "Dragon House", "Ming's Kitchen", "Golden Wok",
-    "Taco Fiesta", "Salsa Nights", "Burrito House",
-]
+# The restaurants get_restaurant_details knows about, used when MCP search isn't connected.
+RESTAURANTS = {
+    "Indian": ["Spice Palace", "Curry House", "Taj Flavors"],
+    "Italian": ["Pizza Bella", "Pasta Dreams", "Roma Kitchen"],
+    "Chinese": ["Dragon House", "Ming's Kitchen", "Golden Wok"],
+    "Mexican": ["Taco Fiesta", "Salsa Nights", "Burrito House"],
+}
 
 CUISINES = ["Indian", "Italian", "Chinese", "Mexican"]
 
@@ -36,7 +36,7 @@ PARTY_SIZES = [2, 4, 6]
 
 # What the MCP server offers; connect() fills these in.
 CAN_SEARCH = HAS_SPECIALITIES = CAN_RESERVE = False
-START = {"asking": "restaurant"}
+START = {"asking": "cuisine"}
 # Extra things Jev should recognise in free text.
 INTENTS: list[dict] = []
 
@@ -76,8 +76,12 @@ def _call(name: str, args: dict):
     return mcp_client.call_tool(name, args)
 
 
-@functools.cache
 def restaurants_for(cuisine: str) -> list[str]:
+    return _search(cuisine) if CAN_SEARCH else RESTAURANTS[cuisine]
+
+
+@functools.cache
+def _search(cuisine: str) -> list[str]:
     found = _call("search_restaurants_by_cuisine", {"cuisine_type": cuisine})
     return [r["name"] for r in found]
 
@@ -142,14 +146,7 @@ def _question_for_state(state: dict) -> dict:
         )
 
     if asking == "restaurant":
-        cuisine = state.get("cuisine")
-        if cuisine is None:
-            return _question(
-                "restaurant",
-                "Which restaurant would you like to know about?",
-                [_choice(n, n, f"The restaurant {n}") for n in RESTAURANTS],
-                restartable=False,
-            )
+        cuisine = state["cuisine"]
         return _question(
             "restaurant",
             f"Which {cuisine} restaurant would you like?",
@@ -217,14 +214,13 @@ def connect() -> None:
     CAN_SEARCH = "search_restaurants_by_cuisine" in mcp_client.TOOLS
     HAS_SPECIALITIES = "get_specialities" in mcp_client.TOOLS
     CAN_RESERVE = "check_reservation_availability" in mcp_client.TOOLS
-    START["asking"] = "cuisine" if CAN_SEARCH else "restaurant"
     if HAS_SPECIALITIES and not INTENTS:
         INTENTS = _intents()
 
 
 def current_state(state: dict | None) -> dict:
-    """The client's state, moved to the cuisine question if search has since connected."""
-    if not state or (CAN_SEARCH and state == {"asking": "restaurant"}):
+    """The client's state, or the first question if it has none or no cuisine yet."""
+    if not state or state == {"asking": "restaurant"}:
         return dict(START)
     return state
 
@@ -359,7 +355,7 @@ def step(state: dict, choice: str | None) -> dict:
             return stay
         return {
             "state": {"asking": "restaurant", "cuisine": cuisine},
-            "tools": [_run("search_restaurants_by_cuisine", cuisine_type=cuisine)],
+            "tools": [_run("search_restaurants_by_cuisine", cuisine_type=cuisine)] if CAN_SEARCH else [],
             "reply": f"Here are some {cuisine} restaurants you might like.",
             "notice": None,
         }
