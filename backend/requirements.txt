@@ -5,5 +5,4 @@ langchain-google-genai
 pydantic
 langsmith
 python-dotenv
-typesafe-sdk
 mcp>=2
