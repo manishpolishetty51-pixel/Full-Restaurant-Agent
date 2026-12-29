@@ -1,6 +1,6 @@
 """Fetches information from the MCP server named in MCP_SERVER_URL.
 
-While no URL is set or the server can't be reached, TOOLS is empty and the app
+While the server can't be reached, TOOLS is empty and the app
 runs with its local tool only. refresh() tries again.
 """
 
@@ -14,7 +14,9 @@ from mcp import Client
 
 logger = logging.getLogger(__name__)
 
-URL = os.getenv("MCP_SERVER_URL", "").strip()
+# Used when MCP_SERVER_URL is not set, e.g. on a host where .env is not deployed.
+DEFAULT_URL = "https://mcp-basics.onrender.com/mcp"
+URL = os.getenv("MCP_SERVER_URL", "").strip() or DEFAULT_URL
 TIMEOUT = 90  # seconds; a sleeping free-tier server takes about a minute to wake
 
 _loop = asyncio.new_event_loop()
