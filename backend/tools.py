@@ -121,10 +121,11 @@ def get_restaurant_details(restaurant_name: str) -> dict:
         }
     }
 
-    return details.get(
-        restaurant_name.strip(),
-        {"error": f"Restaurant '{restaurant_name}' not found"}
-    )
+    for name, info in details.items():
+        if name.lower() == restaurant_name.strip().lower():
+            return info
+
+    return {"error": f"Restaurant '{restaurant_name}' not found"}
 
 
 tools = [get_restaurant_details]
