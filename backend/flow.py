@@ -9,14 +9,11 @@ If the user dislikes the options, or the table is fully booked, the flow
 restarts at Q1. The server is stateless: `state` travels with each request.
 """
 
+import functools
 import json
 
 import mcp_client
 from tools import get_restaurant_details
-
-CAN_SEARCH = "search_restaurants_by_cuisine" in mcp_client.TOOLS
-HAS_SPECIALITIES = "get_specialities" in mcp_client.TOOLS
-CAN_RESERVE = "check_reservation_availability" in mcp_client.TOOLS
 
 # The restaurants get_restaurant_details knows about, offered when search isn't connected.
 RESTAURANTS = [
@@ -37,7 +34,11 @@ DATES = [
 
 PARTY_SIZES = [2, 4, 6]
 
-START = {"asking": "cuisine" if CAN_SEARCH else "restaurant"}
+# What the MCP server offers; connect() fills these in.
+CAN_SEARCH = HAS_SPECIALITIES = CAN_RESERVE = False
+START = {"asking": "restaurant"}
+# Extra things Jev should recognise in free text.
+INTENTS: list[dict] = []
 
 RESTART_LABEL = "None of these - start over"
 RESTART_DESCRIPTION = (
@@ -75,6 +76,7 @@ def _call(name: str, args: dict):
     return mcp_client.call_tool(name, args)
 
 
+@functools.cache
 def restaurants_for(cuisine: str) -> list[str]:
     found = _call("search_restaurants_by_cuisine", {"cuisine_type": cuisine})
     return [r["name"] for r in found]
@@ -177,36 +179,57 @@ def _question_for_state(state: dict) -> dict:
 
 
 def _dish_names() -> list[str]:
-    if not HAS_SPECIALITIES:
-        return []
     found = _call("get_specialities", {"query": ""})
     return sorted({d["dish"] for c in found["cuisines"] for d in c["dishes"]})
 
 
 # Things the user may ask at any point. They are not buttons; Jev is told about
 # them so it can recognise them in free text.
-INTENTS = [] if not HAS_SPECIALITIES else (
-    [
-        {
-            "key": "speciality",
-            "description": (
-                "The user asks about specialities or signature dishes in general, "
-                "without naming a cuisine or a specific dish"
-            ),
-        }
-    ]
-    + [
-        {
-            "key": f"speciality:{c}",
-            "description": f"The user asks about the specialities or signature dishes of {c} cuisine",
-        }
-        for c in CUISINES
-    ]
-    + [
-        {"key": f"dish:{d}", "description": f"The user asks about the dish {d}, or where to eat it"}
-        for d in _dish_names()
-    ]
-)
+def _intents() -> list[dict]:
+    """Things the user may ask at any point. They are not buttons; Jev is told
+    about them so it can recognise them in free text."""
+    if not HAS_SPECIALITIES:
+        return []
+    general = {
+        "key": "speciality",
+        "description": (
+            "The user asks about specialities or signature dishes in general, "
+            "without naming a cuisine or a specific dish"
+        ),
+    }
+    return (
+        [general]
+        + [
+            {"key": f"speciality:{c}", "description": f"The user asks about the specialities or signature dishes of {c} cuisine"}
+            for c in CUISINES
+        ]
+        + [
+            {"key": f"dish:{d}", "description": f"The user asks about the dish {d}, or where to eat it"}
+            for d in _dish_names()
+        ]
+    )
+
+
+def connect() -> None:
+    """Pick up the MCP server's tools, retrying if it was unreachable before."""
+    global CAN_SEARCH, HAS_SPECIALITIES, CAN_RESERVE, INTENTS
+    mcp_client.refresh()
+    CAN_SEARCH = "search_restaurants_by_cuisine" in mcp_client.TOOLS
+    HAS_SPECIALITIES = "get_specialities" in mcp_client.TOOLS
+    CAN_RESERVE = "check_reservation_availability" in mcp_client.TOOLS
+    START["asking"] = "cuisine" if CAN_SEARCH else "restaurant"
+    if HAS_SPECIALITIES and not INTENTS:
+        INTENTS = _intents()
+
+
+def current_state(state: dict | None) -> dict:
+    """The client's state, moved to the cuisine question if search has since connected."""
+    if not state or (CAN_SEARCH and state == {"asking": "restaurant"}):
+        return dict(START)
+    return state
+
+
+connect()
 
 
 def match_label(question: dict, message: str) -> str | None:
